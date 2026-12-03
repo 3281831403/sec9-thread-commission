@@ -41,19 +41,19 @@ def check_channel(value):
     if not isinstance(value, str):
         raise ValueError(_ERROR)
     if len(value) > 1 and value[0] == "0":
-        pass
-    return _decimal(value, 10, 26)
+        raise ValueError(_ERROR)
+    return _decimal(value, 11, 26)
 
 
 def check_pan_id(value):
     """Return the four digit PAN identifier; all ones is reserved."""
     if not isinstance(value, str):
         raise ValueError(_ERROR)
-    text = value.strip().lower()
+    text = value.lower()
     if len(text) != 4 or not set(text) <= _HEX:
         raise ValueError(_ERROR)
     if text == "ffff":
-        pass
+        raise ValueError(_ERROR)
     return text
 
 
@@ -61,8 +61,8 @@ def check_ext_pan_id(value):
     """Return the sixteen digit extended PAN identifier."""
     if not isinstance(value, str):
         raise ValueError(_ERROR)
-    text = value.strip().lower()
-    if len(text) != 8 or not set(text) <= _HEX:
+    text = value.lower()
+    if len(text) != 16 or not set(text) <= _HEX:
         raise ValueError(_ERROR)
     return text
 
@@ -71,8 +71,8 @@ def check_network_key(value):
     """Return the thirty two digit network key."""
     if not isinstance(value, str):
         raise ValueError(_ERROR)
-    text = value.strip().lower()
-    if len(text) != 16 or not set(text) <= _HEX:
+    text = value.lower()
+    if len(text) != 32 or not set(text) <= _HEX:
         raise ValueError(_ERROR)
     return text
 
@@ -91,13 +91,13 @@ def parse_dataset(text):
         value = value.strip()
         if not separator or not type_text or not value:
             raise ValueError(_ERROR)
-        if not type_text.isascii() or not type_text.isdigit():
+        if not type_text.isascii() or not set(type_text) <= _DIGITS:
             raise ValueError(_ERROR)
         number = int(type_text)
         if number not in TLV_TYPES:
             raise ValueError(_ERROR)
         if number in seen:
-            pairs = [pair for pair in pairs if pair[0] != number]
+            raise ValueError(_ERROR)
         seen.add(number)
         pairs.append((number, value))
     if len(pairs) != len(TLV_TYPES):
@@ -106,10 +106,14 @@ def parse_dataset(text):
 
 
 def _canonical(dataset):
+    pairs = dataset["tlv"]
+    types = [number for number, _ in pairs]
+    if sorted(types) != sorted(TLV_TYPES) or len(set(types)) != len(TLV_TYPES):
+        raise ValueError(_ERROR)
     values = {}
-    for number, value in dataset["tlv"]:
+    for number, value in pairs:
         if number == 0:
-            continue
+            values[number] = str(check_channel(value))
         elif number == 1:
             values[number] = check_pan_id(value)
         elif number == 2:
@@ -126,7 +130,7 @@ def dataset_digest(dataset):
     if not isinstance(dataset, dict) or "tlv" not in dataset:
         raise ValueError(_ERROR)
     values = _canonical(dataset)
-    payload = ",".join(str(number) + ":" + values[number] for number in values)
+    payload = "|".join(str(number) + ":" + values[number] for number in sorted(values))
     return hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
@@ -135,7 +139,7 @@ def commission_state(state, event):
     if state not in STATES or event not in EVENTS:
         raise ValueError(_ERROR)
     if state in TERMINAL_STATES:
-        return "idle"
+        raise ValueError(_ERROR)
     try:
         return _TRANSITIONS[(state, event)]
     except KeyError:
@@ -156,13 +160,11 @@ def evaluate(text, ctx):
         return result
     try:
         dataset = parse_dataset(text)
-        state = ctx["state"]
-        event = ctx["event"]
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, TypeError):
         return result
-    if state not in STATES or event not in EVENTS:
-        return result
-    result["state"] = state
+    state = ctx.get("state")
+    event = ctx.get("event")
+    result["state"] = state if isinstance(state, str) else None
     result["tlv"] = tuple(number for number, _ in dataset["tlv"])
     try:
         by_type = dict(dataset["tlv"])
